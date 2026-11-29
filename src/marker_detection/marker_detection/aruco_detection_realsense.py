@@ -11,6 +11,10 @@ import cv2
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+import time
+from rclpy.clock import Clock
+from rclpy.clock_type import ClockType
+
 class ArucoDetectorNode_Realsense(Node):
     def __init__(self):
         super().__init__('aruco_detector_node_realsense')
@@ -64,6 +68,10 @@ class ArucoDetectorNode_Realsense(Node):
         self.required_valid_frames = 5
         self.valid_frame_count = 0
 
+        # 카메라 영상 수신 타임아웃 설정
+        self.image_timeout = 0.5  # seconds
+        self.last_image_time = None
+
         # 카메라 토픽 설정
         self.declare_parameter('image_topic', '/image_raw')
         self.declare_parameter('camera_info_topic', '/camera_info')
@@ -103,6 +111,20 @@ class ArucoDetectorNode_Realsense(Node):
             Bool,
             '/marker/detected',
             10
+        )
+
+        # Pose 유효성 상태 Publisher
+        self.pose_valid_pub = self.create_publisher(
+            Bool,
+            '/marker/test_pose_valid' if self.test_mode else '/marker/pose_valid',
+            10
+        )
+
+        # 카메라 영상 수신 감시 Timer
+        self.watchdog_timer = self.create_timer(
+            0.1,
+            self.watchdog_callback,
+            clock=Clock(clock_type=ClockType.STEADY_TIME)
         )
 
         self.get_logger().info('ArucoDetectorNode start ~~ (Realsense)')
@@ -166,6 +188,16 @@ class ArucoDetectorNode_Realsense(Node):
 
     def image_callback(self, msg):
 
+        now = time.monotonic()
+
+        # 영상 수신 간격이 너무 길면 기존 상태 초기화
+        if (
+            self.last_image_time is not None
+            and now - self.last_image_time >= self.image_timeout
+        ):
+            self.reset_tracking()
+
+        self.last_image_time = now
         self.reprojection_error = None
 
         # ROS Image -> OpenCV 이미지
@@ -391,9 +423,7 @@ class ArucoDetectorNode_Realsense(Node):
 
         # 유효한 Pose가 없을 경우 필터 및 카운트 초기화
         if not pose_valid:
-            self.filtered_tvec = None
-            self.filtered_quaternion = None
-            self.valid_frame_count = 0
+            self.reset_tracking()
 
         # 재투영 오차 표시
         if self.reprojection_error is not None:
@@ -414,8 +444,15 @@ class ArucoDetectorNode_Realsense(Node):
                 2
             )
 
-        # 인식 안정성 표시
-        stable = self.valid_frame_count >= self.required_valid_frames
+        # 인식 안정성 판단
+        stable = pose_valid and (
+            self.valid_frame_count >= self.required_valid_frames
+        )
+
+        # Pose 유효성 상태 발행
+        valid_msg = Bool()
+        valid_msg.data = bool(stable)
+        self.pose_valid_pub.publish(valid_msg)
 
         status_text = 'STABLE' if stable else 'UNSTABLE'
         status_color = (0, 255, 0) if stable else (0, 0, 255)
@@ -451,6 +488,38 @@ class ArucoDetectorNode_Realsense(Node):
 
         # 결과 이미지 Publish
         self.image_pub.publish(out_msg)
+
+    def reset_tracking(self):
+
+        # 위치 및 자세 필터 초기화
+        self.filtered_tvec = None
+        self.filtered_quaternion = None
+
+        # 연속 프레임 카운트 초기화
+        self.valid_frame_count = 0
+
+
+    def watchdog_callback(self):
+
+        now = time.monotonic()
+
+        # 영상 수신 중단 확인
+        if (
+            self.last_image_time is None
+            or now - self.last_image_time >= self.image_timeout
+        ):
+
+            self.reset_tracking()
+
+            # 유효하지 않은 Pose 상태 발행
+            valid_msg = Bool()
+            valid_msg.data = False
+            self.pose_valid_pub.publish(valid_msg)
+
+            # 마커 검출 실패 상태 발행
+            detected_msg = Bool()
+            detected_msg.data = False
+            self.detected_pub.publish(detected_msg)
     
     def my_estimatePoseSingleMarkers(self, corners, ids):
 

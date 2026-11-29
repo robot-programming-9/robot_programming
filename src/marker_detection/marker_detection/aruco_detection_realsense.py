@@ -56,6 +56,10 @@ class ArucoDetectorNode_Realsense(Node):
         self.orientation_alpha = 0.3
         self.filtered_quaternion = None
 
+        # 재투영 오차 검증 설정
+        self.max_reprojection_error = 2.0  # pixel
+        self.reprojection_error = None
+
         # 카메라 토픽 설정
         self.declare_parameter('image_topic', '/image_raw')
         self.declare_parameter('camera_info_topic', '/camera_info')
@@ -157,6 +161,8 @@ class ArucoDetectorNode_Realsense(Node):
                     self.calibration_warned = True
 
     def image_callback(self, msg):
+
+        self.reprojection_error = None
 
         # ROS Image -> OpenCV 이미지
         frame = self.bridge.imgmsg_to_cv2(
@@ -375,6 +381,24 @@ class ArucoDetectorNode_Realsense(Node):
             self.filtered_tvec = None
             self.filtered_quaternion = None
 
+        # 재투영 오차 표시
+        if self.reprojection_error is not None:
+
+            color = (
+                (0, 255, 0)
+                if pose_valid
+                else (0, 0, 255)
+            )
+
+            cv2.putText(
+                frame,
+                f'Reprojection Error: {self.reprojection_error:.3f} px',
+                (10, 150),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.6,
+                color,
+                2
+            )
         # 테스트 모드 표시
         if self.test_mode:
 
@@ -434,6 +458,38 @@ class ArucoDetectorNode_Realsense(Node):
                 return None
 
             if tvec.flatten()[2] <= 0:
+                return None
+
+            # 재투영 좌표 계산
+            projected_points, _ = cv2.projectPoints(
+                object_points,
+                rvec,
+                tvec,
+                self.camera_matrix,
+                self.dist_coeffs
+            )
+
+            # 좌표 형태 변환
+            projected_points = projected_points.reshape(-1, 2)
+            detected_points = corner.reshape(-1, 2)
+
+            # 재투영 오차 계산 (RMSE)
+            self.reprojection_error = float(
+                np.sqrt(
+                    np.mean(
+                        np.sum(
+                            (detected_points - projected_points) ** 2,
+                            axis=1
+                        )
+                    )
+                )
+            )
+
+            # 재투영 오차 검증
+            if (
+                not np.isfinite(self.reprojection_error)
+                or self.reprojection_error > self.max_reprojection_error
+            ):
                 return None
 
             # Quaternion 변환

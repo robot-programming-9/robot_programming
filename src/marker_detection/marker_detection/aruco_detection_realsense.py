@@ -40,6 +40,10 @@ class ArucoDetectorNode_Realsense(Node):
         self.aruco_params = cv2.aruco.DetectorParameters_create()
         self.marker_length = 0.06 # m
 
+        #대상 마커 ID 설정
+        self.declare_parameter('target_id', -1)
+        self.target_id = self.get_parameter('target_id').value
+
         # 카메라 토픽 설정
         self.declare_parameter('image_topic', '/image_raw')
         self.declare_parameter('camera_info_topic', '/camera_info')

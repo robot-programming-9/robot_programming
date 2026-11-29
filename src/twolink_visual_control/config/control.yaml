@@ -38,3 +38,6 @@ visual_servoing:
     max_joint_rate: 0.15             # rad/s, 실제 안전값으로 검증 필요
     marker_timeout: 0.35
     state_timeout: 0.35
+    max_joint_accel: [0.0, 0.0]     # 관절별 명령 가속도 제한 rad/s^2 (0 = 끔). 무거운 joint1 덜컥거림 완화
+    joint_rate_scale: [1.0, 1.0]    # 관절별 속도 배율 (joint1, joint2). 실제 상한 = max_joint_rate * 배율
+    latch_on_marker_loss: true      # false: 마커를 놓치면 FAULT 대신 HOLD(명령 중지) 후 다시 보이면 재개

@@ -11,7 +11,7 @@ from std_msgs.msg import Bool, Float64, Float64MultiArray, String
 from scipy.spatial.transform import Rotation
 from twolink_msgs.msg import CMD, XYpos
 from .core import Model, marker_transform, step, residual, normal_toward_camera
-from .runtime import DetectionGate, MarkerFilter, validate_tuning, limit_command
+from .runtime import DetectionGate, MarkerFilter, validate_tuning, limit_command, limit_accel
 from .visualization import camera_poses
 
 
@@ -25,7 +25,8 @@ DEFAULTS = dict(marker_topic='/marker/pose', state_topic='/robot_state',
     joint_sign=[1.,1.], joint_offset=[0.,0.], joint_min=[-1.,0.2], joint_max=[1.,2.8],
     target_distance=0.25, control_hz=20., gain=0.35, damping=0.02,
     weights=[1.,1.,0.10], deadband=[0.003,0.005,0.035],
-    max_joint_rate=0.15, marker_timeout=0.35, state_timeout=0.35)
+    max_joint_rate=0.15, marker_timeout=0.35, state_timeout=0.35,
+    latch_on_marker_loss=True, joint_rate_scale=[1.,1.], max_joint_accel=[0.,0.])
 TUNABLE = {'target_distance','gain','damping','weights','deadband','filter_alpha','max_joint_rate'}
 
 
@@ -57,7 +58,7 @@ class VisualServo(Node):
         if self.lo.shape != (2,) or self.hi.shape != (2,) or not np.all(np.isfinite(np.r_[self.lo,self.hi])) or np.any(self.lo>=self.hi):
             raise ValueError('invalid limits')
         validate_tuning(p)
-        self.q=self.T=None; self.qt=self.mt=0.; self.last=None; self.last_time=None
+        self.q=self.T=None; self.qt=self.mt=0.; self.last=None; self.last_time=None; self.last_vel=np.zeros(2)
         self.latched=False; self.last_log=0.; self.last_status=None
         self.gate=DetectionGate(); self.filter=MarkerFilter(); self.filtered_seq=None; self.seq=0
         self.sub_state=self.create_subscription(XYpos,p['state_topic'],self.state_cb,10)
@@ -118,7 +119,7 @@ class VisualServo(Node):
         if not msg.data and self.p['require_detection']:
             self.T=None; self.filter.reset(); self.filtered_seq=None
             # Latch immediately, even if false/true arrives between timer ticks.
-            self.fault('marker not detected')
+            self.fault('marker not detected',marker_loss=True)
 
     def report(self,s):
         now=time.monotonic()
@@ -153,14 +154,19 @@ class VisualServo(Node):
             msg.pose.orientation.x,msg.pose.orientation.y,msg.pose.orientation.z,msg.pose.orientation.w=map(float,q)
             pub.publish(msg)
 
-    def fault(self,s):
-        if self.live and self.last is not None and not self.latched:
+    def fault(self,s,marker_loss=False):
+        # latch_on_marker_loss=False: losing the marker only pauses tracking (no new
+        # commands, board holds the last target) and resumes when it is seen again.
+        # Every other fault still latches.
+        hold=marker_loss and not self.p['latch_on_marker_loss']
+        if self.live and self.last is not None and not self.latched and not hold:
             self.latched=True
             self.get_logger().error('FAULT LATCHED: '+s+'; use verified hardware stop; restart only after inspection')
         else: self.report(s)
         self.filter.reset(); self.filtered_seq=None
         if not self.live: self.last=None; self.last_time=None
-        self.telemetry(('FAULT_LATCHED: ' if self.latched else 'WAITING: ')+s)
+        prefix='FAULT_LATCHED: ' if self.latched else ('HOLD: ' if hold and self.last is not None else 'WAITING: ')
+        self.telemetry(prefix+s)
         # Silence is NOT a verified hardware stop. Do not invent an emergency command.
 
     def tick(self):
@@ -172,16 +178,18 @@ class VisualServo(Node):
         if self.q is None or now-self.qt>p['state_timeout']:
             self.fault('waiting/stale robot_state'); return
         if self.T is None or now-self.mt>p['marker_timeout']:
-            self.fault('waiting/stale marker pose'); return
+            self.fault('waiting/stale marker pose',marker_loss=True); return
         if p['require_detection'] and not self.gate.ready(now,p['detected_timeout'],self.mt):
-            self.fault('waiting/stale marker detection'); return
+            self.fault('waiting/stale marker detection',marker_loss=True); return
         if abs(self.qt-self.mt)>p['max_input_skew']:
             self.fault('robot/marker receive-time mismatch'); return
         if not p['min_marker_depth']<=self.T[2,3]<=p['max_marker_depth']:
-            self.fault('marker depth outside configured range'); return
-        max_step=p['max_joint_rate']/p['control_hz']
+            self.fault('marker depth outside configured range',marker_loss=True); return
+        # Per-joint speed cap: joint2 (camera link) usually has to move further than joint1.
+        rate=p['max_joint_rate']*np.asarray(p['joint_rate_scale'],float)
+        max_step=rate/p['control_hz']
         if self.last_time is not None:
-            max_step=min(max_step,p['max_joint_rate']*max(0.,now-self.last_time))
+            max_step=np.minimum(max_step,rate*max(0.,now-self.last_time))
         try:
             T_BC=self.model.fk(self.q)
             # Raw Pose has no header: use latest feedback, not guaranteed synchronized.
@@ -191,6 +199,12 @@ class VisualServo(Node):
             T_CM=self.T if p['filter_alpha']==1 else np.linalg.inv(T_BC) @ self.filter.T
             cmd,e,vertical=step(self.model,self.q,T_CM,p['target_distance'],p['weights'],p['damping'],p['gain'],max_step,self.lo,self.hi,p['deadband'],algorithm=p['algorithm'])
             cmd=limit_command(cmd,self.q,self.last,self.lo,self.hi,max_step)
+            # Ramp commanded speed (heavy joint1 jerks on abrupt speed changes). After a
+            # pause (HOLD/wait) start again from rest. Safety bounds are re-applied after.
+            if self.last_time is None or now-self.last_time>2.5/p['control_hz']: self.last_vel=np.zeros(2)
+            cmd,vel=limit_accel(cmd,self.last,self.last_vel,1./p['control_hz'],p['max_joint_accel'])
+            cmd=limit_command(cmd,self.q,self.last,self.lo,self.hi,max_step)
+            if self.last is not None: vel=(cmd-self.last)*p['control_hz']
             # Telemetry is raw observation, not filtered controller residual.
             T_BM=T_BC @ self.T
             e,raw_p=residual(self.model,self.q,T_BM,normal_toward_camera(T_BM,T_BC[:3,3]),p['target_distance'])
@@ -198,7 +212,7 @@ class VisualServo(Node):
         except (ValueError,np.linalg.LinAlgError) as ex:
             self.fault(str(ex)); return
         msg=CMD(); msg.q1des=float(cmd[0]); msg.q2des=float(cmd[1]); self.pub.publish(msg)
-        self.last=cmd.copy(); self.last_time=now
+        self.last=cmd.copy(); self.last_time=now; self.last_vel=vel
         self.telemetry('TRACKING_LIVE' if self.live else 'TRACKING_DRY_RUN',cmd,e,vertical)
         # Visualization must not affect the controller's command selection.
         try:

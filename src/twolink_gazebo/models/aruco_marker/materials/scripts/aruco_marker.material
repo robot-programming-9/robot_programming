@@ -1,0 +1,15 @@
+material ArucoMarker/Id0
+{
+  technique
+  {
+    pass
+    {
+      lighting off
+      texture_unit
+      {
+        texture aruco_4x4_50_id0.png
+        filtering none
+      }
+    }
+  }
+}

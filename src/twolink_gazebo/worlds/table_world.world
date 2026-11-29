@@ -314,6 +314,23 @@
       </link>
       <pose>-0.178609 -1.59251 0 0 -0 0</pose>
     </model>
+
+    <!-- 인식된 ArUco 마커 판. 인식 전에는 바닥 아래에 숨겨 두고,
+         marker_visualizer 노드가 /gazebo/set_entity_state로 위치를 옮긴다. -->
+    <include>
+      <uri>model://aruco_marker</uri>
+      <name>aruco_marker</name>
+      <pose>0 0 -1 0 0 0</pose>
+    </include>
+
+    <!-- /gazebo/set_entity_state, /gazebo/get_entity_state 서비스 제공 -->
+    <plugin name='gazebo_ros_state' filename='libgazebo_ros_state.so'>
+      <ros>
+        <namespace>/gazebo</namespace>
+      </ros>
+      <update_rate>1.0</update_rate>
+    </plugin>
+
     <gui fullscreen='0'>
       <camera name='user_camera'>
         <pose>-0.245256 -3.81174 3.38875 0 0.544542 1.52832</pose>

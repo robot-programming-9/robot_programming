@@ -31,6 +31,25 @@ def generate_launch_description():
         description='Serial port of the robot board'
     )
 
+    # 마커 인식: use_camera:=true 이면 RealSense 카메라 + marker_detection 노드 실행
+    # (Gazebo 안에는 카메라가 없으므로 실제 RealSense 영상을 사용)
+    use_camera_arg = DeclareLaunchArgument(
+        'use_camera',
+        default_value='false',
+        description='Start RealSense camera and ArUco marker detection'
+    )
+    image_topic_arg = DeclareLaunchArgument(
+        'image_topic',
+        default_value='/camera/camera/color/image_raw',
+        description='Color image topic for marker detection'
+    )
+    camera_info_topic_arg = DeclareLaunchArgument(
+        'camera_info_topic',
+        default_value='/camera/camera/color/camera_info',
+        description='CameraInfo topic for marker detection'
+    )
+    use_camera = LaunchConfiguration('use_camera')
+
     # Gazebo world configuration
     world_file_name = 'table_world.world'
     world_path = PathJoinSubstitution([
@@ -118,11 +137,37 @@ def generate_launch_description():
         condition=IfCondition(LaunchConfiguration('use_robot'))
     )
 
+    realsense_launch = IncludeLaunchDescription(
+        PythonLaunchDescriptionSource([
+            PathJoinSubstitution([FindPackageShare('realsense2_camera'),
+                                  'launch', 'rs_launch.py'])
+        ]),
+        condition=IfCondition(use_camera)
+    )
+
+    # /marker/pose, /marker/detected, /marker/image 발행
+    marker_detection_node = Node(
+        package='marker_detection',
+        executable='detection_realsense',
+        parameters=[{
+            'image_topic': LaunchConfiguration('image_topic'),
+            'camera_info_topic': LaunchConfiguration('camera_info_topic'),
+            'test_mode': False,
+        }],
+        output='screen',
+        condition=IfCondition(use_camera)
+    )
+
     # Return the LaunchDescription
     return LaunchDescription([
         use_gazebo_arg,
         use_robot_arg,
         port_arg,
+        use_camera_arg,
+        image_topic_arg,
+        camera_info_topic_arg,
+        realsense_launch,
+        marker_detection_node,
         gazebo_launch,
         robot_state_publisher_node,
         robot_spawn_node,

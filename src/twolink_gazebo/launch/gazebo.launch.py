@@ -19,6 +19,15 @@ def generate_launch_description():
     
     use_gazebo = LaunchConfiguration('use_gazebo')
 
+    gui_arg = DeclareLaunchArgument(
+        'gui',
+        default_value='true',
+        description='Show the Gazebo client window (false = gzserver only)'
+    )
+
+    # 로봇을 Gazebo에 놓는 위치. marker_visualizer도 같은 값을 써야 마커가 제자리에 뜸
+    robot_spawn_xyz = [0.4, 0.05, 1.015]
+
     # 실제 로봇 연결: use_robot:=true 이면 twolink_control serial_node도 실행
     use_robot_arg = DeclareLaunchArgument(
         'use_robot',
@@ -63,7 +72,8 @@ def generate_launch_description():
             PathJoinSubstitution([FindPackageShare('gazebo_ros'),
                                   'launch', 'gazebo.launch.py'])
         ]),
-        launch_arguments={'world': world_path}.items(),
+        launch_arguments={'world': world_path,
+                          'gui': LaunchConfiguration('gui')}.items(),
         condition=IfCondition(use_gazebo)  # Execute only if use_gazebo is true
     )
 
@@ -89,9 +99,9 @@ def generate_launch_description():
         executable='spawn_entity.py',
         arguments=['-topic', 'robot_description',
                    '-entity', 'twolinkbotO',
-                    '-x', '0.4',
-                    '-y', '0.05',
-                    '-z', '1.015'],
+                    '-x', str(robot_spawn_xyz[0]),
+                    '-y', str(robot_spawn_xyz[1]),
+                    '-z', str(robot_spawn_xyz[2])],
         output='screen',
         condition=IfCondition(use_gazebo)  # Execute only if use_gazebo is true
     )
@@ -158,9 +168,19 @@ def generate_launch_description():
         condition=IfCondition(use_camera)
     )
 
+    # /marker/pose -> Gazebo 마커 판(aruco_marker) 이동 + RViz /marker/visualization
+    marker_visualizer_node = Node(
+        package='twolink_gazebo',
+        executable='marker_visualizer.py',
+        name='marker_visualizer',
+        parameters=[{'robot_spawn_xyz': robot_spawn_xyz}],
+        output='screen',
+    )
+
     # Return the LaunchDescription
     return LaunchDescription([
         use_gazebo_arg,
+        gui_arg,
         use_robot_arg,
         port_arg,
         use_camera_arg,
@@ -168,6 +188,7 @@ def generate_launch_description():
         camera_info_topic_arg,
         realsense_launch,
         marker_detection_node,
+        marker_visualizer_node,
         gazebo_launch,
         robot_state_publisher_node,
         robot_spawn_node,

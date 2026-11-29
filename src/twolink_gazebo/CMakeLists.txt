@@ -22,10 +22,12 @@ install(DIRECTORY
     scripts
     twolink_gazebo
     worlds
+    models
   DESTINATION share/${PROJECT_NAME}
 )
 install(PROGRAMS
   scripts/joint_publisher.py
+  scripts/marker_visualizer.py
   DESTINATION lib/${PROJECT_NAME}
 )
 

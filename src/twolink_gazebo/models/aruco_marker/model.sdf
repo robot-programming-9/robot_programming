@@ -1,0 +1,35 @@
+<?xml version="1.0"?>
+<sdf version="1.7">
+  <!-- 모델 원점 = 마커 중심, +Z = 마커 앞면 (ArUco 좌표계와 같음).
+       static 모델은 위치를 옮겨도 Gazebo 화면 갱신이 1초에 한 번 정도라 느리다.
+       그래서 static을 끄고 중력과 충돌 없이 떠 있게 만들어 매 프레임 갱신되게 한다. -->
+  <model name="aruco_marker">
+    <static>false</static>
+    <link name="board">
+      <gravity>false</gravity>
+      <kinematic>true</kinematic>
+      <inertial>
+        <mass>0.01</mass>
+        <inertia>
+          <ixx>1e-5</ixx><iyy>1e-5</iyy><izz>1e-5</izz>
+          <ixy>0</ixy><ixz>0</ixz><iyz>0</iyz>
+        </inertia>
+      </inertial>
+      <visual name="front">
+        <pose>0 0 -0.0015 0 0 0</pose>
+        <geometry>
+          <box>
+            <size>0.08 0.08 0.003</size>
+          </box>
+        </geometry>
+        <material>
+          <script>
+            <uri>model://aruco_marker/materials/scripts</uri>
+            <uri>model://aruco_marker/materials/textures</uri>
+            <name>ArucoMarker/Id0</name>
+          </script>
+        </material>
+      </visual>
+    </link>
+  </model>
+</sdf>

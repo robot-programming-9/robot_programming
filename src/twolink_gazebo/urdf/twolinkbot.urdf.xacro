@@ -103,6 +103,47 @@
 
 
 
+  <!-- NOTE gazebo_ros2_control passes this URDF on the command line, so keep
+       comments here plain ASCII without commas or colons.
+       RealSense D435 on top of link2 looking along link2 +X.
+       Same values as camera_xyz and camera_rpy in twolink_visual_control control.yaml -->
+  <xacro:property name="camera_xyz" value="0.100 0 0.030"/>
+  <xacro:property name="camera_rpy" value="0 0 0"/>
+
+  <joint name="rs_camera_joint" type="fixed">
+    <parent link="link2"/>
+    <child link="rs_camera_link"/>
+    <origin xyz="${camera_xyz}" rpy="${camera_rpy}"/>
+  </joint>
+
+  <!-- camera body frame x forward y left z up -->
+  <link name="rs_camera_link">
+    <visual>
+      <origin xyz="-0.0125 0 0"/>
+      <geometry>
+        <box size="0.025 0.090 0.025"/>
+      </geometry>
+      <material name="camera_silver">
+        <color rgba="0.75 0.75 0.78 1.0"/>
+      </material>
+    </visual>
+    <xacro:inertial_box mass="0.072" x="0.025" y="0.090" z="0.025">
+      <origin xyz="-0.0125 0 0"/>
+    </xacro:inertial_box>
+  </link>
+
+  <!-- optical frame x right y down z forward which is the frame of marker pose -->
+  <joint name="rs_color_optical_joint" type="fixed">
+    <parent link="rs_camera_link"/>
+    <child link="rs_color_optical_frame"/>
+    <origin xyz="0 0 0" rpy="${-pi/2} 0 ${-pi/2}"/>
+  </joint>
+  <link name="rs_color_optical_frame"/>
+
+  <gazebo reference="rs_camera_link">
+    <material>Gazebo/Grey</material>
+  </gazebo>
+
   <gazebo reference="link2">
     <material>Gazebo/DarkGrey</material>
   </gazebo>

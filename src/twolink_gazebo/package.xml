@@ -23,6 +23,10 @@
   <exec_depend>joint_trajectory_controller</exec_depend>
   <exec_depend>joint_state_publisher_gui</exec_depend>
   <exec_depend>rviz2</exec_depend>
+  <exec_depend>gazebo_msgs</exec_depend>
+  <exec_depend>tf2_ros</exec_depend>
+  <exec_depend>visualization_msgs</exec_depend>
+  <exec_depend>python3-numpy</exec_depend>
 
   <build_depend>rclpy</build_depend>
   <build_depend>rosidl_default_generators</build_depend>
@@ -36,5 +40,7 @@
 
   <export>
     <build_type>ament_cmake</build_type>
+    <!-- models/aruco_marker 를 model:// 로 찾을 수 있게 GAZEBO_MODEL_PATH 에 추가 -->
+    <gazebo_ros gazebo_model_path="${prefix}/models"/>
   </export>
 </package>

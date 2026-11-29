@@ -136,6 +136,19 @@ Visualization Manager:
                     {}
       Update Interval: 0
       Value: true
+    - Class: rviz_default_plugins/Marker
+      Enabled: true
+      Name: ArucoMarker
+      Namespaces:
+        {}
+      Topic:
+        Depth: 5
+        Durability Policy: Volatile
+        Filter size: 10
+        History Policy: Keep Last
+        Reliability Policy: Reliable
+        Value: /marker/visualization
+      Value: true
   Enabled: true
   Global Options:
     Background Color: 48; 48; 48

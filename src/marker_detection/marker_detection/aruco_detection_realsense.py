@@ -7,9 +7,13 @@ from sensor_msgs.msg import Image, CameraInfo
 from geometry_msgs.msg import Pose
 from cv_bridge import CvBridge
 
+import time
+
 import cv2
 import numpy as np
 from scipy.spatial.transform import Rotation
+
+from .partial_marker import find_clipped_marker
 
 class ArucoDetectorNode_Realsense(Node):
     def __init__(self):
@@ -39,6 +43,34 @@ class ArucoDetectorNode_Realsense(Node):
         self.aruco_dict = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
         self.aruco_params = cv2.aruco.DetectorParameters_create()
         self.marker_length = 0.06 # m
+
+        # 잘린 마커 추적 (기본 OFF = 기존 동작 그대로)
+        # 마커가 다 보일 때 마커 안쪽 특징점을 기록해 두고, 꼭짓점/모서리가 화면 밖으로 잘려
+        # ArUco 검출이 실패하면 남은 특징점을 optical flow 로 따라가 네 꼭짓점 위치를 복원한다.
+        # 마지막 정상 검출 후 track_timeout 초까지만 사용 (오래 추적하면 오차가 쌓임).
+        self.declare_parameter('track_clipped', False)
+        self.declare_parameter('track_timeout', 0.7)
+        # 처음부터 잘린 채로 보이는 마커를 무늬로 확인할 때 찾는 ID (한 번 보였으면 그 ID 사용)
+        self.declare_parameter('clipped_marker_id', 0)
+        self.clipped_marker_id = int(self.get_parameter('clipped_marker_id').value)
+        self.track_clipped = bool(self.get_parameter('track_clipped').value)
+        self.track_timeout = float(self.get_parameter('track_timeout').value)
+        self.track_min_points = 6
+        self.edge_pad = 10            # px, 검출 전에 붙이는 흰 테두리
+        self.prev_gray = None
+        self.track_points = None      # 이전 영상에서의 특징점 (N,1,2)
+        self.track_plane = None       # 같은 특징점의 마커 평면 좌표 (N,2), m
+        self.track_id = None
+        self.track_area = None
+        self.last_detect_time = None
+        half = self.marker_length / 2
+        self.marker_plane_corners = np.array(
+            [[-half, half], [half, half], [half, -half], [-half, -half]], dtype=np.float32)
+        if self.track_clipped:
+            # 화면 가장자리에 닿은 마커도 받기 (기본은 3 px 안쪽만)
+            self.aruco_params.minDistanceToBorder = 0
+            self.get_logger().info(
+                f'Clipped-marker tracking ON (up to {self.track_timeout:.2f} s after last full detection)')
 
         # 카메라 토픽 설정
         self.declare_parameter('image_topic', '/image_raw')
@@ -165,14 +197,48 @@ class ArucoDetectorNode_Realsense(Node):
         )
 
         # 아루코 마커 검출
-        corners, ids, rejected = cv2.aruco.detectMarkers(
-            gray,
-            self.aruco_dict,
-            parameters=self.aruco_params
-        )
+        if self.track_clipped:
+            # 화면 가장자리에 닿은 마커는 바깥 흰 여백이 없어 사각형으로 안 잡힌다.
+            # 영상 둘레에 흰 테두리를 붙여 검출한 뒤 좌표를 원래 영상 기준으로 되돌린다.
+            pad = self.edge_pad
+            padded = cv2.copyMakeBorder(gray, pad, pad, pad, pad, cv2.BORDER_CONSTANT, value=255)
+            corners, ids, rejected = cv2.aruco.detectMarkers(
+                padded, self.aruco_dict, parameters=self.aruco_params)
+            corners = [c - pad for c in corners]
+        else:
+            corners, ids, rejected = cv2.aruco.detectMarkers(
+                gray,
+                self.aruco_dict,
+                parameters=self.aruco_params
+            )
 
         # 마커 검출 여부
         detected = ids is not None and len(ids) > 0
+
+        # 잘린 마커 추적: 정상 검출이면 특징점 갱신, 실패하면 특징점으로 꼭짓점 복원
+        tracking = False
+        if self.track_clipped:
+            touches_edge = detected and self.touches_edge(corners[0][0], gray.shape)
+            if detected and not touches_edge:
+                self.seed_tracker(gray, corners[0][0], int(ids[0][0]))
+            else:
+                # 검출 실패, 또는 가장자리에 걸쳐 잘린 쪽 꼭짓점이 실제보다 안쪽으로 잡힌 경우:
+                # 1) 마지막으로 온전히 보였을 때부터 따라온 특징점으로 꼭짓점 복원
+                # 2) 안 되면 보이는 부분의 무늬를 마커와 비교해 잘린 마커 전체 위치를 복원
+                estimated = self.track_marker(gray)
+                if estimated is None:
+                    marker_id = self.track_id if self.track_id is not None else self.clipped_marker_id
+                    estimated = find_clipped_marker(gray, marker_id)
+                    if estimated is not None:
+                        self.seed_tracker(gray, estimated, marker_id)
+                        tracking = 'partial'
+                elif not tracking:
+                    tracking = 'flow'
+                if estimated is not None:
+                    corners = [estimated.reshape(1, 4, 2)]
+                    ids = np.array([[self.track_id]], dtype=np.int32)
+                    detected = True
+            self.prev_gray = gray
 
         detected_msg = Bool()
         detected_msg.data = bool(detected)
@@ -210,6 +276,17 @@ class ArucoDetectorNode_Realsense(Node):
             # 중심 오차 계산
             error_x = marker_x - image_center_x
             error_y = marker_y - image_center_y
+
+            if tracking:
+                cv2.putText(
+                    frame,
+                    'CLIPPED: pattern match' if tracking == 'partial' else 'CLIPPED: tracking',
+                    (10, height - 50),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.7,
+                    (0, 165, 255),
+                    2
+                )
 
             cv2.putText(
                 frame,
@@ -328,6 +405,69 @@ class ArucoDetectorNode_Realsense(Node):
         # 결과 이미지 Publish
         self.image_pub.publish(out_msg)
     
+    @staticmethod
+    def touches_edge(corner, shape, margin=2.0):
+        h, w = shape[:2]
+        c = np.asarray(corner).reshape(4, 2)
+        return bool(np.any(c[:, 0] < margin) or np.any(c[:, 0] > w - 1 - margin)
+                    or np.any(c[:, 1] < margin) or np.any(c[:, 1] > h - 1 - margin))
+
+    def seed_tracker(self, gray, corner, marker_id):
+        # 정상 검출된 마커 안쪽에서 특징점을 뽑고, 각 점의 마커 평면 좌표를 기록
+        corner = np.asarray(corner, dtype=np.float32).reshape(4, 2)
+        mask = np.zeros(gray.shape, dtype=np.uint8)
+        cv2.fillConvexPoly(mask, corner.astype(np.int32), 255)
+        points = cv2.goodFeaturesToTrack(
+            gray, maxCorners=80, qualityLevel=0.01, minDistance=5, mask=mask)
+        points = corner.reshape(-1, 1, 2) if points is None else np.vstack(
+            [points.astype(np.float32), corner.reshape(-1, 1, 2)])
+        image_to_plane = cv2.getPerspectiveTransform(corner, self.marker_plane_corners)
+        self.track_plane = cv2.perspectiveTransform(points, image_to_plane).reshape(-1, 2)
+        self.track_points = points
+        self.track_id = marker_id
+        self.track_area = cv2.contourArea(corner)
+        self.last_detect_time = time.monotonic()
+
+    def track_marker(self, gray):
+        # 이전 프레임의 특징점을 optical flow 로 따라가 마커 네 꼭짓점을 복원 (화면 밖이어도 됨)
+        if (self.prev_gray is None or self.track_points is None
+                or self.last_detect_time is None
+                or time.monotonic() - self.last_detect_time > self.track_timeout):
+            self.track_points = None
+            return None
+        next_points, status, _ = cv2.calcOpticalFlowPyrLK(
+            self.prev_gray, gray, self.track_points, None,
+            winSize=(21, 21), maxLevel=3,
+            criteria=(cv2.TERM_CRITERIA_EPS | cv2.TERM_CRITERIA_COUNT, 30, 0.01))
+        if next_points is None:
+            self.track_points = None
+            return None
+        h, w = gray.shape
+        xy = next_points.reshape(-1, 2)
+        good = ((status.reshape(-1) == 1)
+                & (xy[:, 0] >= 0) & (xy[:, 0] < w) & (xy[:, 1] >= 0) & (xy[:, 1] < h))
+        if good.sum() < self.track_min_points:
+            self.track_points = None
+            return None
+        plane = self.track_plane[good]
+        image = next_points[good]
+        plane_to_image, inliers = cv2.findHomography(
+            plane.reshape(-1, 1, 2), image, cv2.RANSAC, 3.0)
+        if plane_to_image is None or inliers is None or inliers.sum() < self.track_min_points:
+            self.track_points = None
+            return None
+        estimated = cv2.perspectiveTransform(
+            self.marker_plane_corners.reshape(-1, 1, 2), plane_to_image).reshape(4, 2)
+        # 크기가 갑자기 크게 변하면 잘못 따라간 것으로 보고 포기
+        area = cv2.contourArea(estimated.astype(np.float32))
+        if not np.all(np.isfinite(estimated)) or not (0.5 < area / self.track_area < 2.0):
+            self.track_points = None
+            return None
+        keep = inliers.reshape(-1) == 1
+        self.track_points = image[keep]
+        self.track_plane = plane[keep]
+        return estimated.astype(np.float32)
+
     def my_estimatePoseSingleMarkers(self, corners, ids):
 
         # 마커 좌표

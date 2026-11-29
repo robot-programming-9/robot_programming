@@ -16,6 +16,8 @@
   <depend>twolink_msgs</depend>
 
   <exec_depend>twolink_control</exec_depend>
+  <exec_depend>marker_detection</exec_depend>
+  <exec_depend>realsense2_camera</exec_depend>
   <exec_depend>xacro</exec_depend>
   <exec_depend>robot_state_publisher</exec_depend>
   <exec_depend>joint_trajectory_controller</exec_depend>

@@ -60,6 +60,10 @@ class ArucoDetectorNode_Realsense(Node):
         self.max_reprojection_error = 2.0  # pixel
         self.reprojection_error = None
 
+        # 연속 프레임 기반 인식 안정성 검증
+        self.required_valid_frames = 5
+        self.valid_frame_count = 0
+
         # 카메라 토픽 설정
         self.declare_parameter('image_topic', '/image_raw')
         self.declare_parameter('camera_info_topic', '/camera_info')
@@ -274,7 +278,14 @@ class ArucoDetectorNode_Realsense(Node):
 
                 if result is not None:
 
-                    pose_valid = True    
+                    pose_valid = True
+
+                    # 연속 유효 프레임 수 증가
+                    self.valid_frame_count = min(
+                        self.valid_frame_count + 1,
+                        self.required_valid_frames
+                    )
+
                     rvec, tvec, quaternion = result
 
                     # 마커 좌표축 표시
@@ -335,11 +346,13 @@ class ArucoDetectorNode_Realsense(Node):
                     pose_msg.orientation.z = float(quaternion[2])
                     pose_msg.orientation.w = float(quaternion[3])
 
-                    # 실제 파라미터와 테스트 파라미터 구분
-                    if self.using_test_calibration or self.test_mode:
-                        self.test_pose_pub.publish(pose_msg)
-                    else:
-                        self.pose_pub.publish(pose_msg)
+                    # 연속 프레임 검증을 통과한 경우에만 Pose 발행
+                    if self.valid_frame_count >= self.required_valid_frames:
+
+                        if self.using_test_calibration or self.test_mode:
+                            self.test_pose_pub.publish(pose_msg)
+                        else:
+                            self.pose_pub.publish(pose_msg)
 
                     # 카메라와 마커 사이 거리
                     distance = np.linalg.norm(tvec)
@@ -376,10 +389,11 @@ class ArucoDetectorNode_Realsense(Node):
                 2
             )
 
-        # 유효한 Pose가 없을 경우 EMA 초기화
+        # 유효한 Pose가 없을 경우 필터 및 카운트 초기화
         if not pose_valid:
             self.filtered_tvec = None
             self.filtered_quaternion = None
+            self.valid_frame_count = 0
 
         # 재투영 오차 표시
         if self.reprojection_error is not None:
@@ -399,6 +413,22 @@ class ArucoDetectorNode_Realsense(Node):
                 color,
                 2
             )
+
+        # 인식 안정성 표시
+        stable = self.valid_frame_count >= self.required_valid_frames
+
+        status_text = 'STABLE' if stable else 'UNSTABLE'
+        status_color = (0, 255, 0) if stable else (0, 0, 255)
+
+        cv2.putText(
+            frame,
+            f'{status_text} ({self.valid_frame_count}/{self.required_valid_frames})',
+            (10, 180),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            0.6,
+            status_color,
+            2
+        )
         # 테스트 모드 표시
         if self.test_mode:
 

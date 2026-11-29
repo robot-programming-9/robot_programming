@@ -52,6 +52,10 @@ class ArucoDetectorNode_Realsense(Node):
         self.alpha = 0.3
         self.filtered_tvec = None
 
+        # Quaternion 자세 필터링 설정
+        self.orientation_alpha = 0.3
+        self.filtered_quaternion = None
+
         # 카메라 토픽 설정
         self.declare_parameter('image_topic', '/image_raw')
         self.declare_parameter('camera_info_topic', '/camera_info')
@@ -290,6 +294,28 @@ class ArucoDetectorNode_Realsense(Node):
 
                     tvec = self.filtered_tvec.copy()
 
+                    # Quaternion 자세 필터링
+                    if self.filtered_quaternion is None:
+                        self.filtered_quaternion = quaternion.copy()
+
+                    else:
+                        # Quaternion 부호 일치
+                        if np.dot(self.filtered_quaternion, quaternion) < 0:
+                            quaternion = -quaternion
+
+                        # 가중평균
+                        self.filtered_quaternion = (
+                            self.orientation_alpha * quaternion
+                            + (1 - self.orientation_alpha) * self.filtered_quaternion
+                        )
+
+                        # Quaternion 정규화
+                        self.filtered_quaternion /= np.linalg.norm(
+                            self.filtered_quaternion
+                        )
+
+                    quaternion = self.filtered_quaternion.copy()
+
 
                     # 위치 및 자세 메시지
                     pose_msg = Pose()
@@ -347,6 +373,7 @@ class ArucoDetectorNode_Realsense(Node):
         # 유효한 Pose가 없을 경우 EMA 초기화
         if not pose_valid:
             self.filtered_tvec = None
+            self.filtered_quaternion = None
 
         # 테스트 모드 표시
         if self.test_mode:

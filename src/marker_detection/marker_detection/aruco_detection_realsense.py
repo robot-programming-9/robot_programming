@@ -38,11 +38,19 @@ class ArucoDetectorNode_Realsense(Node):
         # 아루코 설정
         self.aruco_dict = cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50)
         self.aruco_params = cv2.aruco.DetectorParameters_create()
-        self.marker_length = 0.06 # m
 
-        #대상 마커 ID 설정
-        self.declare_parameter('target_id', -1)
-        self.target_id = self.get_parameter('target_id').value
+        # 코너 검출 정밀도 개선
+        self.aruco_params.cornerRefinementMethod = cv2.aruco.CORNER_REFINE_SUBPIX
+        self.aruco_params.cornerRefinementWinSize = 5
+        self.aruco_params.cornerRefinementMaxIterations = 30
+        self.aruco_params.cornerRefinementMinAccuracy = 0.01
+
+        self.marker_length = 0.06 # m
+        self.target_id = 0        # 대상 마커 ID
+
+        # EMA 위치 좌표 필터링 설정
+        self.alpha = 0.3
+        self.filtered_tvec = None
 
         # 카메라 토픽 설정
         self.declare_parameter('image_topic', '/image_raw')
@@ -175,12 +183,26 @@ class ArucoDetectorNode_Realsense(Node):
             parameters=self.aruco_params
         )
 
+        # 지정된 ID의 마커만 선택
+        if ids is not None:
+            indices = np.where(ids.flatten() == self.target_id)[0]
+
+            if len(indices) > 0:
+                corners = [corners[indices[0]]]
+                ids = ids[indices[:1]]
+            else:
+                corners = []
+                ids = None
+
+
         # 마커 검출 여부
         detected = ids is not None and len(ids) > 0
 
         detected_msg = Bool()
         detected_msg.data = bool(detected)
         self.detected_pub.publish(detected_msg)
+
+        pose_valid = False
 
         if detected:
 
@@ -242,6 +264,7 @@ class ArucoDetectorNode_Realsense(Node):
 
                 if result is not None:
 
+                    pose_valid = True    
                     rvec, tvec, quaternion = result
 
                     # 마커 좌표축 표시
@@ -255,6 +278,18 @@ class ArucoDetectorNode_Realsense(Node):
                     )
 
                     tvec = tvec.flatten()
+
+                    # EMA 위치 좌표 필터링
+                    if self.filtered_tvec is None:
+                        self.filtered_tvec = tvec.copy()
+                    else:
+                        self.filtered_tvec = (
+                            self.alpha * tvec
+                            + (1 - self.alpha) * self.filtered_tvec
+                        )
+
+                    tvec = self.filtered_tvec.copy()
+
 
                     # 위치 및 자세 메시지
                     pose_msg = Pose()
@@ -308,6 +343,10 @@ class ArucoDetectorNode_Realsense(Node):
                 (0, 0, 255),
                 2
             )
+
+        # 유효한 Pose가 없을 경우 EMA 초기화
+        if not pose_valid:
+            self.filtered_tvec = None
 
         # 테스트 모드 표시
         if self.test_mode:

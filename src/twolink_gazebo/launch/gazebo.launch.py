@@ -1,13 +1,34 @@
 import os
+import yaml
 from launch import LaunchDescription
 from launch_ros.actions import Node
 from launch.substitutions import Command, FindExecutable, LaunchConfiguration
 from launch.conditions import IfCondition
-from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, OpaqueFunction
 from launch_ros.substitutions import FindPackageShare
 from launch_ros.parameter_descriptions import ParameterValue
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch.substitutions import PathJoinSubstitution
+
+def validate_control_mode(context):
+    # Fail before starting nodes if live control lacks the required inputs.
+    if LaunchConfiguration('enable_motion').perform(context).lower() == 'true':
+        for arg in ('use_control', 'use_robot', 'use_camera'):
+            if LaunchConfiguration(arg).perform(context).lower() != 'true':
+                raise RuntimeError('enable_motion requires ' + arg + ':=true')
+        # Check the same confirmation flags as the controller before any node starts.
+        config_path = LaunchConfiguration('control_config').perform(context)
+        with open(config_path, encoding='utf-8') as config_file:
+            config = yaml.safe_load(config_file)
+        params = config.get('visual_servoing', {}).get('ros__parameters', {}) if isinstance(config, dict) else {}
+        for key in ('calibration_confirmed', 'hardware_stop_confirmed', 'require_detection'):
+            if params.get(key) is not True:
+                raise RuntimeError(
+                    'Live launch refused: ' + key + ' is not verified in ' + config_path
+                    + '. For non-actuating development, set enable_motion:=false.'
+                )
+    return []
+
 
 def generate_launch_description():
     # Declare launch argument for use_gazebo
@@ -58,6 +79,29 @@ def generate_launch_description():
         description='CameraInfo topic for marker detection'
     )
     use_camera = LaunchConfiguration('use_camera')
+
+    # Development defaults: controller enabled, hardware motion disabled.
+    # Explicit live requests must pass the validation below.
+    use_control_arg = DeclareLaunchArgument(
+        'use_control',
+        default_value='true',
+        description='Start visual servoing controller',
+        choices=['true', 'false']
+    )
+
+    enable_motion_arg = DeclareLaunchArgument(
+        'enable_motion',
+        default_value='false',
+        choices=['true', 'false'],
+        description='Enable real robot commands only after physical validation'
+    )
+    control_config_arg = DeclareLaunchArgument(
+        'control_config',
+        default_value=PathJoinSubstitution([
+            FindPackageShare('twolink_visual_control'), 'config', 'control.yaml'
+        ]),
+        description='Controller YAML; live mode requires verified calibration and hardware stop'
+    )
 
     # Gazebo world configuration
     world_file_name = 'table_world.world'
@@ -177,6 +221,24 @@ def generate_launch_description():
         output='screen',
     )
 
+    # The controller checks calibration and hardware-stop confirmations from YAML.
+    # Never override these confirmations from the launch file.
+    visual_servoing_node = Node(
+        package='twolink_visual_control',
+        executable='visual_servoing',
+        name='visual_servoing',
+        parameters=[
+            LaunchConfiguration('control_config'),
+            {
+                'enable_motion': ParameterValue(
+                    LaunchConfiguration('enable_motion'), value_type=bool
+                ),
+            },
+        ],
+        output='screen',
+        condition=IfCondition(LaunchConfiguration('use_control'))
+    )
+
     # Return the LaunchDescription
     return LaunchDescription([
         use_gazebo_arg,
@@ -184,11 +246,16 @@ def generate_launch_description():
         use_robot_arg,
         port_arg,
         use_camera_arg,
+        use_control_arg,
+        enable_motion_arg,
+        control_config_arg,
         image_topic_arg,
         camera_info_topic_arg,
+        OpaqueFunction(function=validate_control_mode),
         realsense_launch,
         marker_detection_node,
         marker_visualizer_node,
+        visual_servoing_node,
         gazebo_launch,
         robot_state_publisher_node,
         robot_spawn_node,

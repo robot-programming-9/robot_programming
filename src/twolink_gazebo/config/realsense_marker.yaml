@@ -1,0 +1,7 @@
+# 마커 추적용 RealSense 컬러 카메라 설정 (gazebo.launch.py 의 camera_config 기본값)
+# 자동 노출(기본 약 16.6 ms)은 실내에서 길어서 마커를 움직이면 흔들려 인식이 끊긴다.
+# 노출을 줄여 흔들림을 줄이고, 어두워진 만큼 gain 으로 보정한다.
+# 기본 자동 노출로 돌아가려면: camera_config:="''"
+rgb_camera.enable_auto_exposure: false
+rgb_camera.exposure: 80      # 단위 0.1 ms -> 8 ms
+rgb_camera.gain: 96          # 기본 64

@@ -1,0 +1,40 @@
+visual_servoing:
+  ros__parameters:
+    marker_topic: /marker/test_pose  # 노트북 전용, 실제 구동 금지
+    state_topic: /test/robot_state
+    detected_topic: /marker/detected
+    preview_topic: /test/visual_servoing/preview_command
+    telemetry_prefix: /test/visual_servoing
+    base_frame: base_link          # FK optical pose reference, match URDF base
+    require_detection: true
+    detected_timeout: 0.35
+    max_input_skew: 0.15           # 수신 시각 차이 제한, 센서 동기화는 아님
+    min_marker_depth: 0.05         # 예시 입력 유효 범위, 안전 거리 아님
+    max_marker_depth: 1.0
+    filter_alpha: 1.0              # 1.0: 필터 OFF, 작은 값: 더 강한 평활화
+    csv_path: ''                   # 기록 시 새 파일 경로 지정
+    enable_motion: false
+    calibration_confirmed: false
+    hardware_stop_confirmed: false
+    # 도면 기준 (m), 실제 엔코더 원점/부호는 별도 확인
+    l1: 0.143
+    h1: 0.128
+    h2: 0.052
+    # 아래 값은 모의 테스트 예시, 실측 전 실제 사용 금지
+    camera_xyz: [0.100, 0.0, 0.030]  # link2 원점 기준 RGB 광학 중심
+    camera_rpy: [0.0, 0.0, 0.0]     # link2 기준 카메라 body RPY, rad
+    joint_sign: [1.0, 1.0]
+    joint_offset: [0.0, 0.0]
+    joint_min: [-1.0, 0.2]          # 예시, 실제 안전 범위 아님
+    joint_max: [1.0, 2.8]
+    # 초기 알고리즘 튜닝 예시
+    target_distance: 0.25
+    control_hz: 20.0
+    algorithm: hybrid  # ik / dls / hybrid; ik,dls are dry-run only
+    gain: 0.35
+    damping: 0.02
+    weights: [1.0, 1.0, 0.10]      # x(m), z(m), yaw(rad)의 가중치
+    deadband: [0.003, 0.005, 0.035]
+    max_joint_rate: 0.15             # rad/s, 실제 안전값으로 검증 필요
+    marker_timeout: 0.35
+    state_timeout: 0.35

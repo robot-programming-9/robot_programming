@@ -200,6 +200,14 @@ def generate_launch_description():
     )
 
     # /marker/pose, /marker/detected, /marker/image 발행
+    # 마커 꼭짓점/모서리가 화면 밖으로 잘려도 잠깐(0.7 s) 추적해서 위치를 계속 계산
+    track_clipped_arg = DeclareLaunchArgument(
+        'track_clipped_marker',
+        default_value='false',
+        choices=['true', 'false'],
+        description='Keep tracking the marker for a short time when its corners leave the image'
+    )
+
     marker_detection_node = Node(
         package='marker_detection',
         executable='detection_realsense',
@@ -207,6 +215,7 @@ def generate_launch_description():
             'image_topic': LaunchConfiguration('image_topic'),
             'camera_info_topic': LaunchConfiguration('camera_info_topic'),
             'test_mode': False,
+            'track_clipped': ParameterValue(LaunchConfiguration('track_clipped_marker'), value_type=bool),
         }],
         output='screen',
         condition=IfCondition(use_camera)
@@ -261,6 +270,7 @@ def generate_launch_description():
         image_topic_arg,
         camera_info_topic_arg,
         camera_config_arg,
+        track_clipped_arg,
         OpaqueFunction(function=validate_control_mode),
         realsense_launch,
         marker_detection_node,

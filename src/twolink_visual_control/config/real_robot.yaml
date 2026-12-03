@@ -5,6 +5,11 @@
 #   (확인 후 my_control.yaml 에서 enable_motion / calibration_confirmed / hardware_stop_confirmed 를 true로)
 #   ros2 launch twolink_gazebo gazebo.launch.py use_robot:=true use_camera:=true enable_motion:=true \
 #     control_config:=$HOME/ros2_ws/my_control.yaml port:=/dev/ttyACM0
+#
+# [2026-11-29 속도 기록] 이 파일의 속도 값이 실기에서 괜찮았던 값이다.
+#   gain 0.8 / filter_alpha 0.8 / max_joint_rate 3.0 / max_joint_accel [3.0, 0.0] / control_hz 10
+#   더 올린 값(gain 1.0, filter_alpha 1.0, max_joint_rate 5.0, max_joint_accel [6.0, 0.0])은
+#   목표를 지나쳤다 돌아오는 출렁거림이 생겼다. 자세한 기록: config/TUNING_RECORD.md
 visual_servoing:
   ros__parameters:
     marker_topic: /marker/pose  # 팀 공용 실제 Pose; 노트북 테스트는 /marker/test_pose

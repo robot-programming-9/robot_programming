@@ -1,0 +1,52 @@
+# 실제 twolink 로봇(9600 baud 시리얼, /robot_state 약 10 Hz)에서 2026-11-29 튜닝한 값.
+# control.yaml 기본값은 실기에서 FAULT가 잦거나 로봇이 거의 움직이지 않았다 (PR #9 설명 참고).
+# 사용법:
+#   cp $(ros2 pkg prefix --share twolink_visual_control)/config/real_robot.yaml ~/ros2_ws/my_control.yaml
+#   (확인 후 my_control.yaml 에서 enable_motion / calibration_confirmed / hardware_stop_confirmed 를 true로)
+#   ros2 launch twolink_gazebo gazebo.launch.py use_robot:=true use_camera:=true enable_motion:=true \
+#     control_config:=$HOME/ros2_ws/my_control.yaml port:=/dev/ttyACM0
+visual_servoing:
+  ros__parameters:
+    marker_topic: /marker/pose  # 팀 공용 실제 Pose; 노트북 테스트는 /marker/test_pose
+    state_topic: /robot_state
+    detected_topic: /marker/detected
+    preview_topic: /visual_servoing/preview_command
+    telemetry_prefix: /visual_servoing
+    base_frame: base_link          # FK optical pose reference, match URDF base
+    require_detection: true
+    detected_timeout: 0.35
+    max_input_skew: 0.35           # 수신 시각 차이 제한, 센서 동기화는 아님
+    min_marker_depth: 0.05         # 예시 입력 유효 범위, 안전 거리 아님
+    max_marker_depth: 1.0
+    filter_alpha: 0.8              # 0.5 -> 0.8: 평활화를 줄여 반응 지연 감소 (떨림은 deadband가 막음)
+    csv_path: ''                   # 기록 시 새 파일 경로 지정
+    # 안전 확인 값은 저장소에 false로 둔다. 각자 로봇 앞에서 비상정지 버튼이 실제로 모터를 멈추는지,
+    # 관절 방향과 범위가 맞는지 확인한 뒤, 이 파일을 복사한 개인 설정에서만 true로 바꿔 사용한다.
+    enable_motion: false
+    calibration_confirmed: false
+    hardware_stop_confirmed: false
+    # 도면 기준 (m), 실제 엔코더 원점/부호는 별도 확인
+    l1: 0.143
+    h1: 0.128
+    h2: 0.052
+    # 아래 값은 모의 테스트 예시, 실측 전 실제 사용 금지
+    camera_xyz: [0.100, 0.0, 0.030]  # link2 원점 기준 RGB 광학 중심
+    camera_rpy: [0.0, 0.0, 0.0]     # link2 기준 카메라 body RPY, rad
+    joint_sign: [1.0, 1.0]
+    joint_offset: [0.0, 0.0]
+    joint_min: [-1.0, 0.2]          # 예시, 실제 안전 범위 아님
+    joint_max: [1.0, 2.8]
+    # 초기 알고리즘 튜닝 예시
+    target_distance: 0.2             # 0.25 -> 0.2: 더 가까이 붙어서 같은 마커 움직임에 더 크게 반응
+    control_hz: 10.0                 # 20으로 올리면 로봇 피드백(10 Hz)보다 명령이 앞서 feedback/command mismatch FAULT
+    algorithm: hybrid  # ik / dls / hybrid; ik,dls are dry-run only
+    gain: 0.8                      # 1.0 -> 0.8: 양 끝으로 크게 왔다갔다하는 것 줄임
+    damping: 0.02
+    weights: [1.0, 1.0, 0.10]      # x(m), z(m), yaw(rad)의 가중치
+    deadband: [0.010, 0.015, 0.080]  # [x m, z m, yaw rad] 이 안이면 안 움직임. 마커 노이즈보다 작으면 제자리에서 덜덜거림
+    max_joint_rate: 3.0              # 명령이 실제 위치보다 최대 rate/control_hz(=0.3 rad) 앞설 수 있음. 1.0 -> 3.0
+    marker_timeout: 0.35
+    state_timeout: 0.35
+    latch_on_marker_loss: false      # 마커를 놓치면 FAULT 대신 HOLD, 다시 보이면 재개
+    joint_rate_scale: [1.0, 1.6]     # 카메라 달린 joint2는 joint1보다 많이 움직여야 해서 1.6배 빠르게
+    max_joint_accel: [3.0, 0.0]      # joint1(팔 전체를 돌리는 무거운 관절)만 속도를 서서히 바꿔 덜컥거림 완화. 0 = 끔

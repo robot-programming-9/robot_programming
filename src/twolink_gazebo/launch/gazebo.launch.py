@@ -64,6 +64,14 @@ def generate_launch_description():
         default_value='/camera/camera/color/image_raw',
         description='Color image topic for marker detection'
     )
+    # 마커가 덜 흔들리게 노출을 줄인 RealSense 설정. 기본 자동 노출: camera_config:="''"
+    camera_config_arg = DeclareLaunchArgument(
+        'camera_config',
+        default_value=PathJoinSubstitution([
+            FindPackageShare('twolink_gazebo'), 'config', 'realsense_marker.yaml'
+        ]),
+        description='RealSense parameter YAML (short exposure for marker tracking)'
+    )
     camera_info_topic_arg = DeclareLaunchArgument(
         'camera_info_topic',
         default_value='/camera/camera/color/camera_info',
@@ -187,6 +195,7 @@ def generate_launch_description():
             PathJoinSubstitution([FindPackageShare('realsense2_camera'),
                                   'launch', 'rs_launch.py'])
         ]),
+        launch_arguments={'config_file': LaunchConfiguration('camera_config')}.items(),
         condition=IfCondition(use_camera)
     )
 
@@ -201,6 +210,24 @@ def generate_launch_description():
         }],
         output='screen',
         condition=IfCondition(use_camera)
+    )
+
+    # 인식된 마커를 Gazebo(aruco_marker 모델)와 RViz(/marker/visualization)에 표시.
+    # 로봇 명령은 보내지 않음. 끄려면 use_marker_viz:=false
+    use_marker_viz_arg = DeclareLaunchArgument(
+        'use_marker_viz',
+        default_value='true',
+        choices=['true', 'false'],
+        description='Show the detected ArUco marker in Gazebo and RViz'
+    )
+    marker_visualizer_node = Node(
+        package='twolink_gazebo',
+        executable='marker_visualizer.py',
+        name='marker_visualizer',
+        # spawn_entity.py 의 -x -y -z 와 같은 값이어야 마커가 제자리에 뜸
+        parameters=[{'robot_spawn_xyz': [0.4, 0.05, 1.015]}],
+        output='screen',
+        condition=IfCondition(LaunchConfiguration('use_marker_viz'))
     )
 
     # The controller checks calibration and hardware-stop confirmations from YAML.
@@ -227,14 +254,17 @@ def generate_launch_description():
         use_robot_arg,
         port_arg,
         use_camera_arg,
+        use_marker_viz_arg,
         use_control_arg,
         enable_motion_arg,
         control_config_arg,
         image_topic_arg,
         camera_info_topic_arg,
+        camera_config_arg,
         OpaqueFunction(function=validate_control_mode),
         realsense_launch,
         marker_detection_node,
+        marker_visualizer_node,
         visual_servoing_node,
         gazebo_launch,
         robot_state_publisher_node,

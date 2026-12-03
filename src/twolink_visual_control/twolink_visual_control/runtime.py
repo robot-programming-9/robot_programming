@@ -11,6 +11,12 @@ def validate_tuning(p):
             raise ValueError('invalid '+k)
     if not p['min_marker_depth'] < p['target_distance'] < p['max_marker_depth']:
         raise ValueError('target_distance outside configured depth interval')
+    a = np.asarray(p.get('max_joint_accel', [0., 0.]), float)
+    if a.shape != (2,) or not np.all(np.isfinite(a)) or np.any(a < 0):
+        raise ValueError('invalid max_joint_accel')
+    s = np.asarray(p.get('joint_rate_scale', [1., 1.]), float)
+    if s.shape != (2,) or not np.all(np.isfinite(s)) or np.any(s <= 0):
+        raise ValueError('invalid joint_rate_scale')
     for k in ('weights','deadband'):
         a = np.asarray(p[k], float)
         if a.shape != (3,) or not np.all(np.isfinite(a)) or np.any(a < 0):
@@ -53,6 +59,22 @@ class MarkerFilter:
             self.T[:3,:3] = old[:3,:3] @ Rotation.from_rotvec(alpha*delta).as_matrix()
             self.T[:3,3] = (1-alpha)*old[:3,3]+alpha*T[:3,3]
         return self.T.copy()
+
+
+def limit_accel(cmd, last, last_vel, dt, max_accel):
+    """Limit how fast the commanded joint speed may change (per joint, rad/s^2).
+
+    A heavy joint jerks when the target speed flips between ticks; this ramps it.
+    max_accel <= 0 disables the limit for that joint. Returns (cmd, new_vel).
+    """
+    cmd = np.asarray(cmd, float)
+    if last is None or dt <= 0:
+        return cmd, np.zeros_like(cmd)
+    last = np.asarray(last, float); a = np.asarray(max_accel, float)
+    vel = (cmd - last) / dt
+    dv = np.clip(vel - last_vel, -a*dt, a*dt)
+    vel = np.where(a > 0, last_vel + dv, vel)
+    return last + vel*dt, vel
 
 
 def limit_command(cmd, q, last, lower, upper, max_step):

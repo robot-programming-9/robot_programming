@@ -25,7 +25,8 @@
   <exec_depend>rviz2</exec_depend>
   <exec_depend>gazebo_msgs</exec_depend>
   <exec_depend>tf2_ros</exec_depend>
-  <exec_depend>visualization_msgs</exec_depend>
+  <!-- ignition-transport8/msgs5/math6 (servo_line_gazebo) come with Gazebo 11 via gazebo_ros -->
+  <depend>visualization_msgs</depend>
   <exec_depend>python3-numpy</exec_depend>
 
   <exec_depend>twolink_visual_control</exec_depend>

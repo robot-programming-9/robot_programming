@@ -2,7 +2,7 @@ import os
 import yaml
 from launch import LaunchDescription
 from launch_ros.actions import Node
-from launch.substitutions import Command, FindExecutable, LaunchConfiguration
+from launch.substitutions import Command, FindExecutable, LaunchConfiguration, PythonExpression
 from launch.conditions import IfCondition
 from launch.actions import DeclareLaunchArgument, ExecuteProcess, IncludeLaunchDescription, OpaqueFunction
 from launch_ros.substitutions import FindPackageShare
@@ -238,6 +238,17 @@ def generate_launch_description():
         output='screen',
         condition=IfCondition(LaunchConfiguration('use_marker_viz'))
     )
+    # marker_visualizer 가 그린 카메라-마커 선(초록: 정지, 빨강: 이동)을 Gazebo에도 그림
+    servo_line_gazebo_node = Node(
+        package='twolink_gazebo',
+        executable='servo_line_gazebo',
+        name='servo_line_gazebo',
+        parameters=[{'robot_spawn_xyz': [0.4, 0.05, 1.015]}],
+        output='screen',
+        condition=IfCondition(PythonExpression([
+            "'", LaunchConfiguration('use_marker_viz'), "' == 'true' and '",
+            LaunchConfiguration('use_gazebo'), "' == 'true'"]))
+    )
 
     # The controller checks calibration and hardware-stop confirmations from YAML.
     # Never override these confirmations from the launch file.
@@ -275,6 +286,7 @@ def generate_launch_description():
         realsense_launch,
         marker_detection_node,
         marker_visualizer_node,
+        servo_line_gazebo_node,
         visual_servoing_node,
         gazebo_launch,
         robot_state_publisher_node,

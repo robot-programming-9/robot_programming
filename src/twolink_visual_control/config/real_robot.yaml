@@ -41,14 +41,15 @@ visual_servoing:
     joint_offset: [0.0, 0.0]
     joint_min: [-1.0, 0.2]          # 예시, 실제 안전 범위 아님
     joint_max: [1.0, 2.8]
+    joint_range_tolerance: 0.02     # 모터가 한계를 살짝 지나쳐 서도(최대 0.02 rad) FAULT 없이 안쪽으로 되돌림. 명령은 항상 범위 안
     # 초기 알고리즘 튜닝 예시
-    target_distance: 0.2             # 0.25 -> 0.2: 더 가까이 붙어서 같은 마커 움직임에 더 크게 반응
+    target_distance: 0.3             # 2026-12-03: 0.2 -> 0.3, 가까우면 마커가 화면 밖으로 잘 잘림
     control_hz: 10.0                 # 20으로 올리면 로봇 피드백(10 Hz)보다 명령이 앞서 feedback/command mismatch FAULT
     algorithm: hybrid  # ik / dls / hybrid; ik,dls are dry-run only
     gain: 0.8                      # 1.0 -> 0.8: 양 끝으로 크게 왔다갔다하는 것 줄임
     damping: 0.02
     weights: [1.0, 1.0, 0.10]      # x(m), z(m), yaw(rad)의 가중치
-    deadband: [0.010, 0.015, 0.080]  # [x m, z m, yaw rad] 이 안이면 안 움직임. 마커 노이즈보다 작으면 제자리에서 덜덜거림
+    deadband: [0.006, 0.010, 0.080]  # 2026-12-03: [0.010, 0.015] -> [0.006, 0.010] 늦게 따라가는 것 완화. 제자리에서 덜덜거리면 되돌리기
     max_joint_rate: 3.0              # 명령이 실제 위치보다 최대 rate/control_hz(=0.3 rad) 앞설 수 있음. 1.0 -> 3.0
     marker_timeout: 0.35
     state_timeout: 0.35

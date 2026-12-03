@@ -27,6 +27,7 @@ visual_servoing:
     joint_offset: [0.0, 0.0]
     joint_min: [-1.0, 0.2]          # 예시, 실제 안전 범위 아님
     joint_max: [1.0, 2.8]
+    joint_range_tolerance: 0.02     # 모터가 한계를 살짝 지나쳐 서도(최대 0.02 rad) FAULT 없이 안쪽으로 되돌림. 명령은 항상 범위 안
     # 초기 알고리즘 튜닝 예시
     target_distance: 0.25
     control_hz: 20.0

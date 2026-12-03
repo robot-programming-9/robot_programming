@@ -26,7 +26,8 @@ DEFAULTS = dict(marker_topic='/marker/pose', state_topic='/robot_state',
     target_distance=0.25, control_hz=20., gain=0.35, damping=0.02,
     weights=[1.,1.,0.10], deadband=[0.003,0.005,0.035],
     max_joint_rate=0.15, marker_timeout=0.35, state_timeout=0.35,
-    latch_on_marker_loss=True, joint_rate_scale=[1.,1.], max_joint_accel=[0.,0.])
+    latch_on_marker_loss=True, joint_rate_scale=[1.,1.], max_joint_accel=[0.,0.],
+    joint_range_tolerance=0.02)
 TUNABLE = {'target_distance','gain','damping','weights','deadband','filter_alpha','max_joint_rate'}
 
 
@@ -197,13 +198,16 @@ class VisualServo(Node):
                 self.filter.update(T_BC @ self.T,p['filter_alpha']); self.filtered_seq=self.seq
             # No filtering by default: keep original camera-relative input behavior.
             T_CM=self.T if p['filter_alpha']==1 else np.linalg.inv(T_BC) @ self.filter.T
-            cmd,e,vertical=step(self.model,self.q,T_CM,p['target_distance'],p['weights'],p['damping'],p['gain'],max_step,self.lo,self.hi,p['deadband'],algorithm=p['algorithm'])
-            cmd=limit_command(cmd,self.q,self.last,self.lo,self.hi,max_step)
+            cmd,e,vertical=step(self.model,self.q,T_CM,p['target_distance'],p['weights'],p['damping'],p['gain'],max_step,self.lo,self.hi,p['deadband'],algorithm=p['algorithm'],range_tolerance=p['joint_range_tolerance'])
+            # Feedback may sit up to joint_range_tolerance past a limit (motor overshoot);
+            # bound the step around its in-range projection so commands stay inside the limits.
+            q_ref=np.clip(self.q,self.lo,self.hi)
+            cmd=limit_command(cmd,q_ref,self.last,self.lo,self.hi,max_step)
             # Ramp commanded speed (heavy joint1 jerks on abrupt speed changes). After a
             # pause (HOLD/wait) start again from rest. Safety bounds are re-applied after.
             if self.last_time is None or now-self.last_time>2.5/p['control_hz']: self.last_vel=np.zeros(2)
             cmd,vel=limit_accel(cmd,self.last,self.last_vel,1./p['control_hz'],p['max_joint_accel'])
-            cmd=limit_command(cmd,self.q,self.last,self.lo,self.hi,max_step)
+            cmd=limit_command(cmd,q_ref,self.last,self.lo,self.hi,max_step)
             if self.last is not None: vel=(cmd-self.last)*p['control_hz']
             # Telemetry is raw observation, not filtered controller residual.
             T_BM=T_BC @ self.T

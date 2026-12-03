@@ -16,6 +16,10 @@ from scipy.spatial.transform import Rotation
 from .partial_marker import find_clipped_marker
 
 class ArucoDetectorNode_Realsense(Node):
+    # /marker/image 마커 테두리 색 (BGR, 밝은 형광색)
+    BORDER_OK = (80, 255, 80)    # 중심 오프셋 기준 이하
+    BORDER_FAR = (80, 80, 255)   # 기준 초과
+
     def __init__(self):
         super().__init__('aruco_detector_node_realsense')
         self.bridge = CvBridge()
@@ -55,6 +59,11 @@ class ArucoDetectorNode_Realsense(Node):
         self.clipped_marker_id = int(self.get_parameter('clipped_marker_id').value)
         self.track_clipped = bool(self.get_parameter('track_clipped').value)
         self.track_timeout = float(self.get_parameter('track_timeout').value)
+        # /marker/image 테두리 색 기준 (m): 광축에서 마커 중심이 이보다 멀면 빨강
+        self.declare_parameter('center_offset_threshold', 0.03)
+        self.center_offset_threshold = float(self.get_parameter('center_offset_threshold').value)
+        self.declare_parameter('border_thickness', 5)
+        self.border_thickness = max(1, int(self.get_parameter('border_thickness').value))
         self.track_min_points = 6
         self.edge_pad = 10            # px, 검출 전에 붙이는 흰 테두리
         self.prev_gray = None
@@ -246,8 +255,9 @@ class ArucoDetectorNode_Realsense(Node):
 
         if detected:
 
-            # 마커 테두리 및 ID 표시
-            cv2.aruco.drawDetectedMarkers(frame, corners, ids)
+            # 마커 테두리 색: 카메라 광축에서 마커 중심이 떨어진 거리(깊이 제외)가
+            # center_offset_threshold 이하면 초록, 넘으면 빨강. 자세를 못 구하면 초록(기존).
+            border_color = self.BORDER_OK
 
             # 첫 번째 마커의 중심 좌표 계산
             marker_center = np.mean(corners[0][0], axis=0)
@@ -369,6 +379,31 @@ class ArucoDetectorNode_Realsense(Node):
                         (0, 255, 0),
                         2
                     )
+
+                    # 광축에서 마커 중심까지 옆으로 떨어진 거리 (카메라 x, y)
+                    center_offset = float(np.hypot(tvec[0], tvec[1]))
+                    if center_offset > self.center_offset_threshold:
+                        border_color = self.BORDER_FAR
+                    cv2.putText(
+                        frame,
+                        f'Center offset: {center_offset * 100:.1f} cm',
+                        (10, 150),
+                        cv2.FONT_HERSHEY_SIMPLEX,
+                        0.6,
+                        border_color,
+                        2
+                    )
+
+            # 마커 테두리 및 ID 표시 (색은 위에서 정함). drawDetectedMarkers는 선 굵기를
+            # 못 바꿔서 직접 그린다: 어두운 바탕선 위에 밝은 색 선.
+            for i, c in enumerate(corners):
+                pts = c.reshape(-1, 1, 2).astype(np.int32)
+                cv2.polylines(frame, [pts], True, (0, 0, 0), self.border_thickness + 2, cv2.LINE_AA)
+                cv2.polylines(frame, [pts], True, border_color, self.border_thickness, cv2.LINE_AA)
+                if ids is not None and i < len(ids):
+                    x0, y0 = pts[0, 0]
+                    cv2.putText(frame, f'id={int(ids[i][0])}', (int(x0), int(y0) - 8),
+                                cv2.FONT_HERSHEY_SIMPLEX, 0.6, border_color, 2, cv2.LINE_AA)
 
         else:
 

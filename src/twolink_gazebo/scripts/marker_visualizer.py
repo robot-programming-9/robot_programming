@@ -5,6 +5,12 @@
 - Gazebo: aruco_marker 모델을 /gazebo/set_entity_state 로 그 자리로 옮긴다.
 - RViz: /marker/visualization 에 visualization_msgs/Marker 를 발행한다.
 마커가 lost_timeout 동안 보이지 않으면 Gazebo 모델을 바닥 아래로 숨긴다.
+
+카메라 광학 중심과 마커 중심을 잇는 선도 그린다 (/marker/visualization, ns "servo_line").
+- 초록: /visual_servoing/error 의 거리(z) 오차가 visual_servoing deadband 안
+- 빨강: 거리 오차가 deadband 밖
+- 회색: 제어 노드 오차가 안 들어옴 (제어 노드 꺼짐, FAULT 등)
+좌우(x)와 yaw 오차는 색 판단에 쓰지 않는다. Gazebo에는 servo_line_gazebo가 그린다.
 로봇 관절 명령은 절대 발행하지 않는다.
 """
 
@@ -14,10 +20,11 @@ import numpy as np
 import rclpy
 from rclpy.node import Node
 from rclpy.time import Time
-from geometry_msgs.msg import Pose
-from std_msgs.msg import Bool
+from geometry_msgs.msg import Point, Pose
+from std_msgs.msg import Bool, Float64MultiArray
 from visualization_msgs.msg import Marker
 from gazebo_msgs.srv import SetEntityState
+from rcl_interfaces.srv import GetParameters
 from tf2_ros import Buffer, TransformListener, TransformException
 
 
@@ -83,6 +90,11 @@ class MarkerVisualizer(Node):
         self.declare_parameter('marker_size', 0.08)
         self.declare_parameter('lost_timeout', 0.5)
         self.declare_parameter('rate', 10.0)
+        # 카메라-마커 선: 색은 제어 노드 오차와 deadband로 정한다.
+        self.declare_parameter('error_topic', '/visual_servoing/error')
+        self.declare_parameter('servo_node', '/visual_servoing')
+        self.declare_parameter('error_timeout', 0.5)
+        self.declare_parameter('line_width', 0.005)
 
         p = lambda name: self.get_parameter(name).value  # noqa: E731
         self.world_frame = p('world_frame')
@@ -108,6 +120,19 @@ class MarkerVisualizer(Node):
         self.detected = False
         self.warned = set()
 
+        self.error_timeout = float(p('error_timeout'))
+        self.line_width = float(p('line_width'))
+        self.last_error = None
+        self.last_error_time = 0.0
+        self.deadband = None   # [x, z, yaw], 제어 노드에서 읽어 온다
+        self.line_shown = False
+        self.create_subscription(Float64MultiArray, p('error_topic'), self.error_cb, 10)
+        self.param_client = self.create_client(
+            GetParameters, p('servo_node').rstrip('/') + '/get_parameters')
+        self.param_pending = None
+        self.fetch_deadband()
+        self.create_timer(2.0, self.fetch_deadband)  # 설정이 바뀌어도 따라가도록
+
         self.create_timer(1.0 / float(p('rate')), self.tick)
         self.get_logger().info(
             f'marker_visualizer start: {p("pose_topic")} ({self.camera_frame}) '
@@ -129,10 +154,77 @@ class MarkerVisualizer(Node):
         return (self.detected and self.last_pose is not None
                 and time.monotonic() - self.last_pose_time < self.lost_timeout)
 
+    def error_cb(self, msg):
+        if len(msg.data) >= 2:
+            self.last_error = (float(msg.data[0]), float(msg.data[1]))
+            self.last_error_time = time.monotonic()
+
+    def fetch_deadband(self):
+        if not self.param_client.service_is_ready():
+            return
+        if self.param_pending is not None and not self.param_pending.done():
+            return
+        req = GetParameters.Request()
+        req.names = ['deadband']
+        self.param_pending = self.param_client.call_async(req)
+        self.param_pending.add_done_callback(self.deadband_cb)
+
+    def deadband_cb(self, future):
+        try:
+            values = future.result().values
+        except Exception:  # noqa: BLE001 (제어 노드가 꺼지는 중이면 그냥 다음에 다시)
+            return
+        if values and len(values[0].double_array_value) >= 2:
+            self.deadband = list(values[0].double_array_value)
+
+    def line_state(self):
+        """'ok' (거리 z 오차가 deadband 안), 'move' (밖), 'unknown' (오차/deadband 없음)."""
+        if (self.last_error is None or self.deadband is None
+                or time.monotonic() - self.last_error_time > self.error_timeout):
+            return 'unknown'
+        _, z = self.last_error
+        if abs(z) <= self.deadband[1]:
+            return 'ok'
+        return 'move'
+
+    def publish_line(self, cam_world, marker_world):
+        m = Marker()
+        m.header.frame_id = self.world_frame
+        m.header.stamp = self.get_clock().now().to_msg()
+        m.ns = 'servo_line'
+        m.id = 0
+        m.type = Marker.LINE_LIST
+        m.action = Marker.ADD
+        m.pose.orientation.w = 1.0
+        m.points = [Point(x=float(v[0]), y=float(v[1]), z=float(v[2]))
+                    for v in (cam_world, marker_world)]
+        m.scale.x = self.line_width
+        m.color.r, m.color.g, m.color.b = {
+            'ok': (0.1, 0.9, 0.1),
+            'move': (0.95, 0.1, 0.1),
+            'unknown': (0.6, 0.6, 0.6),
+        }[self.line_state()]
+        m.color.a = 1.0
+        m.lifetime.nanosec = int(self.lost_timeout * 1e9)
+        self.viz_pub.publish(m)
+        self.line_shown = True
+
+    def hide_line(self):
+        m = Marker()
+        m.header.frame_id = self.world_frame
+        m.header.stamp = self.get_clock().now().to_msg()
+        m.ns = 'servo_line'
+        m.id = 0
+        m.action = Marker.DELETE
+        self.viz_pub.publish(m)
+        self.line_shown = False
+
     def tick(self):
         if not self.visible():
             if not self.hidden:
                 self.hide()
+            if self.line_shown:
+                self.hide_line()
             return
 
         try:
@@ -150,6 +242,7 @@ class MarkerVisualizer(Node):
         T_world_marker = T_world_cam @ T_cam_marker
 
         self.publish_rviz(self.last_pose)
+        self.publish_line(T_world_cam[:3, 3], T_world_marker[:3, 3])
 
         # URDF의 world 링크는 Gazebo 월드에서 로봇 spawn 위치에 있다.
         pos = T_world_marker[:3, 3] + self.spawn_xyz

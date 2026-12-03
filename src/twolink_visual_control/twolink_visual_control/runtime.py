@@ -23,6 +23,10 @@ def validate_tuning(p):
             raise ValueError('invalid '+k)
     if min(p['weights']) <= 0 or p['gain'] > 1 or not 0 < p['filter_alpha'] <= 1:
         raise ValueError('invalid gain, weights or filter_alpha')
+    # Only meant to absorb motor overshoot at a limit, not to widen the range.
+    tol = p.get('joint_range_tolerance', 0.0)
+    if not np.isfinite(tol) or not 0 <= tol <= 0.05:
+        raise ValueError('invalid joint_range_tolerance (0 to 0.05 rad)')
 
 
 class DetectionGate:

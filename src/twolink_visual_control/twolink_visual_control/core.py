@@ -81,16 +81,21 @@ def residual(model, q, T_BM, n, distance):
 
 ALGORITHMS = ("ik", "dls", "hybrid")
 
-def step(model, q, T_CM, distance, weights, damping, gain, max_step, lower, upper, deadband, algorithm="hybrid"):
+def step(model, q, T_CM, distance, weights, damping, gain, max_step, lower, upper, deadband, algorithm="hybrid",
+         range_tolerance=0.0):
     """One bounded update; analytic IK proposal + damped numerical error minimization.
     e = [horizontal optical offset (m), optical depth error (m), planar yaw error (rad)].
     The third residual is weighted because a 2R arm cannot satisfy 3 independent tasks.
+    range_tolerance (rad): feedback this far outside [lower, upper] is still accepted,
+    because a motor sent exactly to a limit settles slightly past it. Commands always
+    stay inside [lower, upper].
     """
     if algorithm not in ALGORITHMS:
         raise ValueError("algorithm must be ik, dls or hybrid")
     q = np.asarray(q, float)
     lower, upper = np.asarray(lower), np.asarray(upper)
-    if not np.all(np.isfinite(q)) or np.any(q < lower) or np.any(q > upper):
+    if (not np.all(np.isfinite(q)) or np.any(q < lower - range_tolerance)
+            or np.any(q > upper + range_tolerance)):
         raise ValueError('feedback outside configured joint range')
     T_BC = model.fk(q)
     T_BM = T_BC @ T_CM
@@ -99,15 +104,18 @@ def step(model, q, T_CM, distance, weights, damping, gain, max_step, lower, uppe
     if p[2] <= 0:
         raise ValueError('marker behind camera')
     w = np.asarray(weights, float)
+    # "Stay" means hold the nearest in-range pose (q itself may be just past a limit).
+    hold = np.clip(q, lower, upper)
     if np.all(np.abs(e) <= np.asarray(deadband)):
-        return q.copy(), e, p[1]
-    lo, hi = np.maximum(lower, q-max_step), np.minimum(upper, q+max_step)
+        return hold, e, p[1]
+    # Step bounds around the in-range pose, so a q slightly past a limit never gives lo > hi.
+    lo, hi = np.maximum(lower, hold-max_step), np.minimum(upper, hold+max_step)
     def score(x):
         er, pos = residual(model, x, T_BM, n, distance)
         if pos[2] <= 0:
             return np.inf
         return np.linalg.norm(w*er)
-    candidates = [q.copy()]
+    candidates = [hold]
     # Ideal camera center at desired standoff along outward marker normal.
     if algorithm in ("ik", "hybrid"):
         target = T_BM[:3,3] + distance*n

@@ -13,6 +13,17 @@ find_package(rclpy REQUIRED)
 find_package(action_msgs REQUIRED)
 find_package(rosidl_default_generators REQUIRED)
 find_package(gazebo_ros2_control REQUIRED)
+find_package(visualization_msgs REQUIRED)
+find_package(ignition-transport8 REQUIRED)
+find_package(ignition-msgs5 REQUIRED)
+find_package(ignition-math6 REQUIRED)
+
+# camera -> marker line in Gazebo (see src/servo_line_gazebo.cpp)
+add_executable(servo_line_gazebo src/servo_line_gazebo.cpp)
+ament_target_dependencies(servo_line_gazebo rclcpp visualization_msgs)
+target_link_libraries(servo_line_gazebo
+  ignition-transport8::core ignition-msgs5::core ignition-math6::ignition-math6)
+install(TARGETS servo_line_gazebo DESTINATION lib/${PROJECT_NAME})
 
 install(DIRECTORY 
     launch
